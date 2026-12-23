@@ -7,7 +7,7 @@ services:
     healthCheckPath: /ping
     envVars:
       - key: RELAY_KEY
-        sync: false
+        value: rkiu5hb4klhyr3ll2vut
       - key: HOST
         value: 0.0.0.0
       - key: PORT
