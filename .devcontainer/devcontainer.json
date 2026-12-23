@@ -1,0 +1,19 @@
+{
+  "name": "event-contract-relay",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.11-bullseye",
+  "forwardPorts": [
+    8787
+  ],
+  "portsAttributes": {
+    "8787": {
+      "label": "relay",
+      "onAutoForward": "silent"
+    }
+  },
+  "containerEnv": {
+    "HOST": "0.0.0.0",
+    "PORT": "8787",
+    "RELAY_KEY": "cscapsbpbd8jvce1mt0khd"
+  },
+  "postCreateCommand": "nohup python3 auto_relay.py > /tmp/relay.log 2>&1 &"
+}
