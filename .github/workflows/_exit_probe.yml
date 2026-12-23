@@ -1,0 +1,13 @@
+name: _exit_probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Binance reachability
+        run: |
+          for u in "https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order" "https://www.binance.com/" "https://api.binance.com/api/v3/time" "https://data-api.binance.vision/api/v3/time"; do
+            echo "TARGET $u"
+            curl -s -o /dev/null -w "STATUS %{http_code} TIME %{time_total}\n" --max-time 8 -A "Mozilla/5.0" "$u" || echo "STATUS 000 TIMEOUT"
+          done
