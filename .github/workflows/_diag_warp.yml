@@ -4,6 +4,7 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - name: Probe via wgcf wireguard tunnel
         run: |
@@ -18,12 +19,12 @@ jobs:
           curl -fsSL --max-time 60 -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.26/wgcf_2.2.26_linux_amd64
           ls -l wgcf; chmod +x wgcf; ./wgcf --version
           echo "=== REGISTER ==="
-          ./wgcf register --accept-tos
+          timeout 60 ./wgcf register --accept-tos
           ./wgcf generate
           echo "=== WIREGUARD ==="
-          sudo apt-get install -y -qq wireguard-tools
+          timeout 90 sudo apt-get install -y -qq wireguard-tools
           sudo cp wgcf-profile.conf /etc/wireguard/wgcf.conf
-          sudo wg-quick up wgcf
+          timeout 60 sudo wg-quick up wgcf
           sleep 3
           sudo wg show
           echo "=== VIA TUNNEL ==="
