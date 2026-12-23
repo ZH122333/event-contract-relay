@@ -1,0 +1,24 @@
+name: auto_resident
+# v276 7x24 常驻干净出口：每 10 分钟由 cron 选主续命，主控 runner 持续轮询云端待执行任务。
+# 公开仓库标准 runner 免费无限分钟；单 job 6 小时硬限制，故主控轮值 5h40m 后主动交棒。
+# 不加 concurrency 组，避免大量排队的 run 堆积；单实例由 gh_executor.py 的选主保证。
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resident:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      CLOUD_BASE: https://signal.sjhy.club
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resident order executor
+        run: python3 gh_executor.py --resident
