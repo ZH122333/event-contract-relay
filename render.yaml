@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: event-contract-relay
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /ping
+    envVars:
+      - key: RELAY_KEY
+        sync: false
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 8787
