@@ -1,0 +1,36 @@
+name: _diag_warp
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install cloudflare warp
+        run: |
+          set +e
+          curl -fsSL --max-time 30 https://pkg.cloudflareclient.com/pubkey.gpg -o /tmp/pubkey.gpg
+          sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg /tmp/pubkey.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ any main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update -qq
+          sudo apt-get install -y cloudflare-warp
+          warp-cli --version
+          warp-cli help
+      - name: Probe via warp
+        run: |
+          set +e
+          echo "=== DIRECT IP ==="
+          curl -s --max-time 12 https://ip-api.com/json/ ; echo
+          echo "=== SETUP ==="
+          warp-cli registration new || warp-cli register
+          warp-cli mode proxy || warp-cli set-mode proxy
+          warp-cli proxy port 40000 || warp-cli set-proxy-port 40000
+          warp-cli connect
+          sleep 4
+          warp-cli status
+          echo "=== WARP IP ==="
+          curl -s --max-time 20 --socks5-hostname 127.0.0.1:40000 https://ip-api.com/json/ ; echo
+          echo "=== WARP -> binance event-contract place-order (no cred, no real order) ==="
+          curl -s --max-time 20 --socks5-hostname 127.0.0.1:40000 -o /tmp/o -w "status=%{http_code}\n" -X POST \
+            -H 'content-type: application/json' --data '{}' \
+            "https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order" || echo curl_fail
+          head -c 400 /tmp/o; echo
