@@ -5,9 +5,16 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Binance reachability
+      - name: Check POST reachability
         run: |
-          for u in "https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order" "https://www.binance.com/" "https://api.binance.com/api/v3/time" "https://data-api.binance.vision/api/v3/time"; do
-            echo "TARGET $u"
-            curl -s -o /dev/null -w "STATUS %{http_code} TIME %{time_total}\n" --max-time 8 -A "Mozilla/5.0" "$u" || echo "STATUS 000 TIMEOUT"
-          done
+          U="https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order"
+          echo "--- POST empty body with browser headers"
+          curl -s -o /tmp/r.txt -w "STATUS %{http_code} TIME %{time_total}\n" --max-time 8 -X POST "$U" \
+            -H 'content-type: application/json' -H 'clienttype: web' \
+            -H 'origin: https://www.binance.com' -H 'referer: https://www.binance.com/' \
+            -H 'accept: application/json, text/plain, */*' \
+            -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36' \
+            -d '{}' || echo "STATUS 000 TIMEOUT"
+          head -c 400 /tmp/r.txt; echo
+          echo "--- GET with browser headers"
+          curl -s -o /dev/null -w "STATUS %{http_code}\n" --max-time 8 -A 'Mozilla/5.0' -H 'clienttype: web' "$U"
