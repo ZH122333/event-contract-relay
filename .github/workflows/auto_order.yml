@@ -1,0 +1,21 @@
+name: auto_order
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: auto-order-executor
+  cancel-in-progress: false
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CLOUD_BASE: https://signal.sjhy.club
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute pending orders
+        run: python3 gh_executor.py
