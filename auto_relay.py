@@ -29,14 +29,16 @@ B. 自己常开的设备（电脑 / 旧手机 / 软路由，关机或断网即�
 
 安全边界
 --------
-- 只接受 POST /order 与 GET /ping、GET /probe；下单校验密钥后才转发；
-- url 白名单固定为 www.binance.com 的 bapi 下单端点，防止中继被当通用代理/SSRF；
+- 只接受 POST /order、POST /query 与 GET /ping、GET /probe；校验密钥后才转发；
+- /order 的 url 白名单固定为 www.binance.com 的 bapi 下单端点，防止中继被当通用代理/SSRF；
+- /query 仅限 www.binance.com/bapi/ 下的【只读资产/账户/订单查询】路径，显式排除所有写操作；
 - 不打印/不落盘凭证、不记录请求体；只打印时间与"request"字样；
 - /probe 只用无凭证的 GET 探测出口是否被风控，绝不下单；
 - 建议只让平台/隧道暴露本端口，不要直接把 8787 映射到公网。
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -50,6 +52,19 @@ KEY = (os.environ.get('RELAY_KEY') or
         if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relay_key.txt')) else ''))
 ALLOWED = 'https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order'
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
+# v288 只读查询白名单：只允许币安 www 域 /bapi/ 下的私有资产/账户/订单【查询】端点。
+# 排除一切写操作关键词，且必须是 private 路径；查询失败也不得变成下单或代理。
+Q_PREFIX = 'https://www.binance.com/bapi/'
+Q_NEED = re.compile(r'/(balance|asset|account|wallet|overview|user-asset|user-info|order-list|order-history|history|position)', re.I)
+Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close|create|modify|repay|redeem|subscribe)', re.I)
+
+
+def query_allowed(u):
+    if not isinstance(u, str) or not u.startswith(Q_PREFIX) or len(u) > 300:
+        return False
+    path = u[len(Q_PREFIX):].split('?')[0]
+    return ('/private/' in path and bool(Q_NEED.search(path)) and not bool(Q_DENY.search(path))
+            and ' ' not in u and '\n' not in u)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -84,10 +99,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split('?')[0]
         if p == '/ping':
-            return self._send(200, {'ok': True, 'service': 'event-contract-relay', 'relayReady': bool(KEY)})
+            # v288: query 能力标记，云端据此判断是否需要提示用户升级通道；不是新端点、不带凭证。
+            return self._send(200, {'ok': True, 'service': 'event-contract-relay',
+                                   'relayReady': bool(KEY), 'query': True, 'ver': 'v288'})
         if p == '/probe':
             return self._send(200, self._probe_binance())
         return self._send(404, {'ok': False, 'error': 'not_found'})
+
+    def _forward(self, url, method, hdrs, body, timeout=8):
+        # 禁止中继侧伪造来源/主机头
+        hdrs = {str(k): str(v) for k, v in hdrs.items() if str(k).lower() not in ('host', 'content-length', 'connection')}
+        data = json.dumps(body, separators=(',', ':')).encode('utf-8') if method == 'POST' else None
+        try:
+            r = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+            with urllib.request.urlopen(r, timeout=timeout) as resp:
+                return {'status': resp.status, 'body': resp.read().decode('utf-8', 'replace')[:4000]}
+        except urllib.error.HTTPError as e:
+            return {'status': e.code, 'body': e.read().decode('utf-8', 'replace')[:4000]}
+        except Exception:
+            # 错误文案可能含内部地址，统一收敛，不回传细节
+            return {'status': 0, 'body': json.dumps({'success': False, 'message': 'relay upstream error'})}
 
     def do_POST(self):
         try:
@@ -97,29 +128,23 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n).decode('utf-8'))
         except Exception:
             return self._send(400, {'ok': False, 'error': 'bad_json'})
-        if self.path.split('?')[0] != '/order':
+        p = self.path.split('?')[0]
+        if p not in ('/order', '/query'):
             return self._send(404, {'ok': False, 'error': 'not_found'})
         if not KEY or str(req.get('k') or '') != KEY:
             return self._send(401, {'ok': False, 'error': 'bad_key'})
         url = str(req.get('url') or '')
-        if url != ALLOWED:
+        if p == '/order' and url != ALLOWED:
+            return self._send(400, {'ok': False, 'error': 'url_not_allowed'})
+        if p == '/query' and not query_allowed(url):
             return self._send(400, {'ok': False, 'error': 'url_not_allowed'})
         hdrs = req.get('headers') or {}
         body = req.get('body') or {}
-        if not isinstance(hdrs, dict) or not isinstance(body, dict):
+        method = str(req.get('method') or ('POST' if p == '/order' else 'GET')).upper()
+        if (not isinstance(hdrs, dict) or not isinstance(body, dict)
+                or method not in ('GET', 'POST') or (p == '/order' and method != 'POST')):
             return self._send(400, {'ok': False, 'error': 'bad_payload'})
-        # 禁止中继侧伪造来源/主机头
-        hdrs = {str(k): str(v) for k, v in hdrs.items() if str(k).lower() not in ('host', 'content-length', 'connection')}
-        data = json.dumps(body, separators=(',', ':')).encode('utf-8')
-        try:
-            r = urllib.request.Request(url, data=data, method='POST', headers=hdrs)
-            with urllib.request.urlopen(r, timeout=8) as resp:
-                return self._send(200, {'status': resp.status, 'body': resp.read().decode('utf-8', 'replace')[:4000]})
-        except urllib.error.HTTPError as e:
-            return self._send(200, {'status': e.code, 'body': e.read().decode('utf-8', 'replace')[:4000]})
-        except Exception:
-            # 错误文案可能含内部地址，统一收敛，不回传细节
-            return self._send(200, {'status': 0, 'body': json.dumps({'success': False, 'message': 'relay upstream error'})})
+        return self._send(200, self._forward(url, method, hdrs, body, 8 if p == '/order' else 6))
 
 
 if __name__ == '__main__':
