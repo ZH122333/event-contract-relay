@@ -56,10 +56,13 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 # v290: 用户抓包证实币安 App 的余额接口在 native.bsappapi.cc / www.bsappapi.cc 域，
 #       故白名单扩到这两个【币安 App 自有域】；仍严格限定 /bapi/ + /private/ + 只读关键词，
 #       并显式排除一切写操作关键词。/order 下单白名单 ALLOWED 一字未动。
+# v291: 抓包证实 closed-order-list 为【只读】官方结算账单接口，旧 Q_DENY 的宽泛 "close"
+#       把它误拦（400 url_not_allowed）。改为只拦写操作字面 close-order/close-position，
+#       放行只读的 closed-order-list；/order 下单白名单 ALLOWED 仍一字未动。
 Q_PREFIX = 'https://www.binance.com/bapi/'  # 保留供历史测试/诊断引用
 Q_PREFIXES = ('https://www.binance.com/bapi/', 'https://native.bsappapi.cc/bapi/', 'https://www.bsappapi.cc/bapi/')
 Q_NEED = re.compile(r'[/_-](balance|asset|account|wallet|overview|user-asset|user-info|user-data|order-list|order-history|history|position|wallet-group|setting|available-symbol)', re.I)
-Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close|create|modify|repay|redeem|subscribe)', re.I)
+Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close-order|close-position|create|modify|repay|redeem|subscribe)', re.I)
 
 
 def query_allowed(u):
@@ -112,16 +115,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self._probe_binance())
         return self._send(404, {'ok': False, 'error': 'not_found'})
 
-    def _forward(self, url, method, hdrs, body, timeout=8):
-        # 禁止中继侧伪造来源/主机头
+    def _forward(self, url, method, hdrs, body, timeout=8, limit=4000):
+        # 禁止中继侧伪造来源/主机头；/query 的只读账单 20 行约 6KB，故查询上限放宽到 24KB
         hdrs = {str(k): str(v) for k, v in hdrs.items() if str(k).lower() not in ('host', 'content-length', 'connection')}
         data = json.dumps(body, separators=(',', ':')).encode('utf-8') if method == 'POST' else None
         try:
             r = urllib.request.Request(url, data=data, method=method, headers=hdrs)
             with urllib.request.urlopen(r, timeout=timeout) as resp:
-                return {'status': resp.status, 'body': resp.read().decode('utf-8', 'replace')[:4000]}
+                return {'status': resp.status, 'body': resp.read().decode('utf-8', 'replace')[:limit]}
         except urllib.error.HTTPError as e:
-            return {'status': e.code, 'body': e.read().decode('utf-8', 'replace')[:4000]}
+            return {'status': e.code, 'body': e.read().decode('utf-8', 'replace')[:limit]}
         except Exception:
             # 错误文案可能含内部地址，统一收敛，不回传细节
             return {'status': 0, 'body': json.dumps({'success': False, 'message': 'relay upstream error'})}
@@ -150,7 +153,9 @@ class Handler(BaseHTTPRequestHandler):
         if (not isinstance(hdrs, dict) or not isinstance(body, dict)
                 or method not in ('GET', 'POST') or (p == '/order' and method != 'POST')):
             return self._send(400, {'ok': False, 'error': 'bad_payload'})
-        return self._send(200, self._forward(url, method, hdrs, body, 8 if p == '/order' else 6))
+        return self._send(200, self._forward(url, method, hdrs, body,
+                                             8 if p == '/order' else 6,
+                                             4000 if p == '/order' else 24000))
 
 
 if __name__ == '__main__':
