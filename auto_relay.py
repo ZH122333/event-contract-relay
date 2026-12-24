@@ -52,17 +52,23 @@ KEY = (os.environ.get('RELAY_KEY') or
         if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relay_key.txt')) else ''))
 ALLOWED = 'https://www.binance.com/bapi/futures/v2/private/future/event-contract/place-order'
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
-# v288 只读查询白名单：只允许币安 www 域 /bapi/ 下的私有资产/账户/订单【查询】端点。
-# 排除一切写操作关键词，且必须是 private 路径；查询失败也不得变成下单或代理。
-Q_PREFIX = 'https://www.binance.com/bapi/'
-Q_NEED = re.compile(r'/(balance|asset|account|wallet|overview|user-asset|user-info|order-list|order-history|history|position)', re.I)
+# v288 只读查询白名单：只允许币安 /bapi/ 下的私有资产/账户/订单【查询】端点。
+# v290: 用户抓包证实币安 App 的余额接口在 native.bsappapi.cc / www.bsappapi.cc 域，
+#       故白名单扩到这两个【币安 App 自有域】；仍严格限定 /bapi/ + /private/ + 只读关键词，
+#       并显式排除一切写操作关键词。/order 下单白名单 ALLOWED 一字未动。
+Q_PREFIX = 'https://www.binance.com/bapi/'  # 保留供历史测试/诊断引用
+Q_PREFIXES = ('https://www.binance.com/bapi/', 'https://native.bsappapi.cc/bapi/', 'https://www.bsappapi.cc/bapi/')
+Q_NEED = re.compile(r'[/_-](balance|asset|account|wallet|overview|user-asset|user-info|user-data|order-list|order-history|history|position|wallet-group)', re.I)
 Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close|create|modify|repay|redeem|subscribe)', re.I)
 
 
 def query_allowed(u):
-    if not isinstance(u, str) or not u.startswith(Q_PREFIX) or len(u) > 300:
+    if not isinstance(u, str) or len(u) > 300:
         return False
-    path = u[len(Q_PREFIX):].split('?')[0]
+    pref = next((p for p in Q_PREFIXES if u.startswith(p)), None)
+    if not pref:
+        return False
+    path = u[len(pref):].split('?')[0]
     return ('/private/' in path and bool(Q_NEED.search(path)) and not bool(Q_DENY.search(path))
             and ' ' not in u and '\n' not in u)
 
