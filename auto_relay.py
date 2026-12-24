@@ -43,6 +43,7 @@ import sys
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 HOST = os.environ.get('HOST', '127.0.0.1')
@@ -63,9 +64,49 @@ Q_PREFIX = 'https://www.binance.com/bapi/'  # 保留供历史测试/诊断引用
 Q_PREFIXES = ('https://www.binance.com/bapi/', 'https://native.bsappapi.cc/bapi/', 'https://www.bsappapi.cc/bapi/')
 Q_NEED = re.compile(r'[/_-](balance|asset|account|wallet|overview|user-asset|user-info|user-data|order-list|order-history|history|position|wallet-group|setting|available-symbol)', re.I)
 Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close-order|close-position|create|modify|repay|redeem|subscribe)', re.I)
+# v293: 行情页改用【事件合约官方指数价 K 线】(抓包 26-12-24 10_52_19.p4thor 的
+#   /fapi/v1/indexPriceKlines、continuousKlines，App 画图所用，也是官方 FAQ 的结算价源)。
+#   这是【公开 GET】端点，无凭证、无写操作；单独白名单：固定域 + 固定端点 + 参数白名单 +
+#   交易对/周期/条数枚举，绝不变成任意 URL 代理。/order 下单白名单 ALLOWED 一字未动。
+Q_KLINE_PREFIXES = ('https://www.binance.com/fapi/v1/', 'https://fapi.binance.com/fapi/v1/')
+Q_KLINE_PATHS = ('indexPriceKlines', 'continuousKlines')
+Q_KLINE_PAIRS = ('BTCUSDT', 'ETHUSDT')
+Q_KLINE_ITVS = ('1m', '3m', '5m', '15m', '30m', '1h')
+
+
+def query_kline_allowed(u):
+    if not isinstance(u, str) or len(u) > 300 or ' ' in u or '\n' in u or '#' in u:
+        return False
+    pref = next((p for p in Q_KLINE_PREFIXES if u.startswith(p)), None)
+    if not pref:
+        return False
+    rest = u[len(pref):]
+    path, sep, qs = rest.partition('?')
+    if path not in Q_KLINE_PATHS or not sep:
+        return False
+    try:
+        params = urllib.parse.parse_qs(qs, strict_parsing=True)
+    except Exception:
+        return False
+    allowed = {'pair', 'interval', 'limit', 'contractType', 'startTime', 'endTime'}
+    if set(params) - allowed:
+        return False
+    if params.get('pair', [''])[0] not in Q_KLINE_PAIRS:
+        return False
+    if params.get('interval', [''])[0] not in Q_KLINE_ITVS:
+        return False
+    if path == 'continuousKlines' and params.get('contractType', [''])[0] != 'PERPETUAL':
+        return False
+    try:
+        lim = int(params.get('limit', ['0'])[0])
+    except Exception:
+        return False
+    return 5 <= lim <= 1000
 
 
 def query_allowed(u):
+    if query_kline_allowed(u):
+        return True
     if not isinstance(u, str) or len(u) > 300:
         return False
     pref = next((p for p in Q_PREFIXES if u.startswith(p)), None)
@@ -153,9 +194,10 @@ class Handler(BaseHTTPRequestHandler):
         if (not isinstance(hdrs, dict) or not isinstance(body, dict)
                 or method not in ('GET', 'POST') or (p == '/order' and method != 'POST')):
             return self._send(400, {'ok': False, 'error': 'bad_payload'})
+        # v293: 公开指数价 K 线 1000 根约 130KB，单独放宽上限；私有账单/余额仍 24KB，/order 仍 4KB。
+        rlimit = 4000 if p == '/order' else (240000 if query_kline_allowed(url) else 24000)
         return self._send(200, self._forward(url, method, hdrs, body,
-                                             8 if p == '/order' else 6,
-                                             4000 if p == '/order' else 24000))
+                                             8 if p == '/order' else 6, rlimit))
 
 
 if __name__ == '__main__':
