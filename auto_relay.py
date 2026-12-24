@@ -58,7 +58,7 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 #       并显式排除一切写操作关键词。/order 下单白名单 ALLOWED 一字未动。
 Q_PREFIX = 'https://www.binance.com/bapi/'  # 保留供历史测试/诊断引用
 Q_PREFIXES = ('https://www.binance.com/bapi/', 'https://native.bsappapi.cc/bapi/', 'https://www.bsappapi.cc/bapi/')
-Q_NEED = re.compile(r'[/_-](balance|asset|account|wallet|overview|user-asset|user-info|user-data|order-list|order-history|history|position|wallet-group)', re.I)
+Q_NEED = re.compile(r'[/_-](balance|asset|account|wallet|overview|user-asset|user-info|user-data|order-list|order-history|history|position|wallet-group|setting|available-symbol)', re.I)
 Q_DENY = re.compile(r'(place-order|cancel|withdraw|transfer|swap|convert|close|create|modify|repay|redeem|subscribe)', re.I)
 
 
